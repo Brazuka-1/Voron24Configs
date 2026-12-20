@@ -1,4 +1,0 @@
-[Variables]
-auto_power_idle_minutes = 60
-nozzle_expansion_applied_offset = 0
-
