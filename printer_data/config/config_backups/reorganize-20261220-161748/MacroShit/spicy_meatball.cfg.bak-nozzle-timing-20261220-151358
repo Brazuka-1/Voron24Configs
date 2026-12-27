@@ -1,0 +1,114 @@
+[heater_generic chamber]
+sensor_type: temperature_combined
+sensor_list: temperature_sensor Chamber_front, temperature_sensor Chamber_back
+combination_method: mean
+maximum_deviation: 9999
+#sensor_pin: PF6 #F7 #expander:PA6 #y endstop chamber thermistor
+gcode_id: C
+heater_pin: expander:PA2
+min_temp: 0
+max_temp: 130
+control: pid
+pid_Kp: 70.184
+pid_Ki: 0.376
+pid_Kd: 3274.071
+
+[temperature_sensor Chamber_front]
+sensor_type: Generic 3950
+sensor_pin: PF7
+
+[temperature_sensor Chamber_back]
+sensor_type: Generic 3950
+sensor_pin: PF6
+
+
+[temperature_sensor Heater_temperature]
+sensor_type: Generic 3950
+sensor_pin: expander:PA6
+min_temp: 0
+max_temp: 200
+
+[controller_fan chamber_fan]
+pin: expander:PA3
+heater: chamber
+idle_timeout: 60
+stepper:
+
+[verify_heater chamber]
+hysteresis = 3
+check_gain_time = 240
+heating_gain: .1
+check_gain_time:600
+max_error: 500 
+
+#[gcode_macro SET_chamber]
+#gcode:
+#  {% set chamber_target = params.chamber|default(0)|float %}
+#  SET_HEATER_TEMPERATURE heater=chamber target={chamber_target}
+
+
+#for orcaslicer integration below https://github.com/SoftFever/OrcaSlicer/wiki/chamber-temperature
+[gcode_macro M141]
+gcode:
+    {% set s = params.S|default(0)|float %}
+    {% if s != printer['gcode_macro _CHAMBER_SOAK_STATE'].target|float %}
+        SET_GCODE_VARIABLE MACRO=_CHAMBER_SOAK_STATE VARIABLE=target VALUE=0
+    {% endif %}
+    SET_HEATER_TEMPERATURE HEATER=chamber TARGET={s}
+
+[gcode_macro M191]
+description: Heat chamber, mix CPAP airflow, then soak before printing
+gcode:
+    {% set s = params.S|float %}
+    {% set mix_seconds = params.MIX_SECONDS|default(60)|int %}
+    {% set soak_minutes = params.SOAK_MINUTES|default(10)|int %}
+    {% set nozzle = params.NOZZLE|default(0)|int %}
+    {% set old_fan = (printer.fan.speed|float * 255)|int %}
+    {% set ready = printer['gcode_macro _CHAMBER_SOAK_STATE'].target|float %}
+    {% if s == 0 %}
+        SET_GCODE_VARIABLE MACRO=_CHAMBER_SOAK_STATE VARIABLE=target VALUE=0
+        M117 chamber heating cancelled
+    {% elif mix_seconds < 0 or mix_seconds > 600 or soak_minutes < 0 or soak_minutes > 60 %}
+        {action_raise_error("M191 mix must be 0..600 seconds and soak 0..60 minutes")}
+    {% elif ready == s and printer['heater_generic chamber'].temperature >= s-2 %}
+        TEMPERATURE_WAIT SENSOR="heater_generic chamber" MINIMUM={s-2} MAXIMUM={s+15}
+        {% if nozzle > 0 %}
+            M104 S{nozzle}
+        {% endif %}
+        M117 chamber heatsoak complete
+    {% else %}
+        SET_HEATER_TEMPERATURE HEATER=chamber TARGET={s}
+        TEMPERATURE_WAIT SENSOR="heater_generic chamber" MINIMUM={s-2} MAXIMUM={s+15}
+        # Mix the cooler air before printing. Remove the target during the initial dip.
+        SET_HEATER_TEMPERATURE HEATER=chamber TARGET=0
+        M106 S51
+        {% if mix_seconds > 0 %}
+            G4 P{mix_seconds * 1000}
+        {% endif %}
+        _CHAMBER_RAMP_WAIT S={s}
+        {% if nozzle > 0 %}
+            M104 S{nozzle}
+        {% endif %}
+        {% if soak_minutes > 0 %}
+            G4 P{soak_minutes * 60000}
+        {% endif %}
+        SET_GCODE_VARIABLE MACRO=_CHAMBER_SOAK_STATE VARIABLE=target VALUE={s}
+        M106 S{old_fan}
+        M117 chamber heatsoak complete
+    {% endif %}
+
+[gcode_macro _CHAMBER_SOAK_STATE]
+variable_target: 0
+gcode:
+    RESPOND MSG="Chamber heatsoak target: {printer['gcode_macro _CHAMBER_SOAK_STATE'].target}"
+
+[gcode_macro _CHAMBER_RAMP_WAIT]
+gcode:
+    {% set target = params.S|float %}
+    {% set current = printer['heater_generic chamber'].temperature|int %}
+    {% for stage in range(current + 3, target|int, 3) %}
+        SET_HEATER_TEMPERATURE HEATER=chamber TARGET={stage}
+        TEMPERATURE_WAIT SENSOR="heater_generic chamber" MINIMUM={stage-1} MAXIMUM={stage+15}
+    {% endfor %}
+    SET_HEATER_TEMPERATURE HEATER=chamber TARGET={target}
+    TEMPERATURE_WAIT SENSOR="heater_generic chamber" MINIMUM={target-2} MAXIMUM={target+15}
