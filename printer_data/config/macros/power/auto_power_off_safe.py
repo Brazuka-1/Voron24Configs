@@ -17,7 +17,8 @@ from urllib.request import Request, urlopen
 sys.path.insert(0, str(Path.home() / "tapo-p100"))
 import tapo_p100 as tapo  # existing plug login and address
 
-DELAY = 90  # seconds between the shutdown request and the plug switching off
+DELAY = 90  # default seconds before the plug switches off; printer.cfg can override
+MIN_DELAY = 60  # the Pi needs this long to shut down safely
 LOG = Path.home() / "printer_data/logs/auto_power_off.log"
 
 
@@ -69,21 +70,22 @@ def plug_timer(enable, delay):
 
 
 def main():
-    mode = sys.argv[1] if len(sys.argv) == 2 else ""
+    mode = sys.argv[1] if len(sys.argv) in (2, 3) else ""
+    delay = max(MIN_DELAY, int(sys.argv[2])) if len(sys.argv) == 3 else DELAY
     if mode not in ("post-triggered", "idle-triggered", "test"):
         raise SystemExit("Expected post-triggered, idle-triggered or test")
     if mode == "test":
         log(f"test: armed {plug_timer(True, 600)}")
         log(f"test: cancelled {plug_timer(False, 600)}")
         return
-    plug_timer(True, DELAY)
-    log(f"{mode}: plug will switch off in {DELAY} s, shutting the Pi down")
+    plug_timer(True, delay)
+    log(f"{mode}: plug will switch off in {delay} s, shutting the Pi down")
     try:
         urlopen(Request("http://127.0.0.1:7125/machine/shutdown", data=b"",
                         method="POST"), timeout=10).read()
     except Exception as exc:
         log(f"Pi shutdown failed ({exc}), cancelling the countdown")
-        plug_timer(False, DELAY)
+        plug_timer(False, delay)
         raise
 
 
