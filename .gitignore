@@ -1,14 +1,8 @@
 .env
 secrets.conf
-*.bkp
-
 *.swp
-*.csv
-*.zip
 *.tmp
-ShakeTune_results
 printer-[0-9]*_[0-9]*.cfg
-moonraker-sql.db
 *.bak
 *.bkp
 *.csv
